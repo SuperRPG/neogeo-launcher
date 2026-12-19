@@ -47,7 +47,11 @@ static void build_color_lut(void)
         /* 5 bits + dark bit -> 6-bit intensity -> 8 bits */
         r = (r << 1 | !dark); g = (g << 1 | !dark); b = (b << 1 | !dark);
         r = r * 255 / 63; g = g * 255 / 63; b = b * 255 / 63;
+#ifdef NGL_GLES3
+        color_lut[c] = 0xFF000000u | (uint32_t)b << 16 | (uint32_t)g << 8 | (uint32_t)r;
+#else
         color_lut[c] = 0xFF000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+#endif
     }
 }
 
@@ -319,7 +323,11 @@ static int vram_log(uint16_t a, int pos)
 /* VRAM word as it was at pixel px of the current line */
 static inline uint16_t vram_at(uint16_t a, int px)
 {
+#ifdef NGL_GLES3
+    if (!nwlog || wstamp[a] != wline) return ng->vram[a];
+#else
     if (wstamp[a] != wline) return ng->vram[a];
+#endif
     uint16_t v = ng->vram[a];
     for (int i = nwlog - 1; i >= 0; i--)
         if (wlog[i].addr == a && wlog[i].px > px) v = wlog[i].old;
@@ -331,8 +339,15 @@ static void parse_line(int vpos)
 {
     uint16_t *list = act_list[vpos & 3];
     int nact = 0, y = 0, rows = 0, t5 = 5;          /* t5: time in 1/5 pixel */
+#ifdef NGL_GLES3
+    const uint16_t *scb3_base = &ng->vram[0x8200];
+#endif
     for (int n = 1; n < MAX_SPRITES && nact < MAX_PER_LINE; n++) {
+#ifdef NGL_GLES3
+        uint16_t scb3 = nwlog ? vram_at((uint16_t)(0x8200 + n), t5 / 5) : scb3_base[n];
+#else
         uint16_t scb3 = vram_at((uint16_t)(0x8200 + n), t5 / 5);
+#endif
         if (!(scb3 & 0x40)) { y = 0x200 - (scb3 >> 7); rows = scb3 & 0x3F; }
         bool on = false;
         if (rows) {
@@ -411,6 +426,33 @@ static void render_sprites(int vpos)
                 tile &= 0x7FFF; /* 4 MiB sprite RAM = 32768 tiles */
                 td = &ng->spr[tile * 128];
             }
+#ifdef NGL_GLES3
+            /* Skip sprites completely outside visible horizontal span [0..319] */
+            int xw = x & 0x1FF;
+            if (xw >= SCREEN_W && xw + zoom_x + 1 <= 512) continue;
+            if (attr & 2) pix_row ^= 0xF;
+            uint16_t pbase = (uint16_t)(((attr >> 8) << 4) | 0x8000);
+            bool hflip = attr & 1;
+            int row_off = (pix_row >= 8 ? 32 : 0) + (pix_row & 7) * 4;
+            const uint8_t *pL = td + 64 + row_off;  /* sx 0..7  (blk 2 or 3) */
+            const uint8_t *pR = td + row_off;       /* sx 8..15 (blk 0 or 1) */
+            uint32_t wL = (uint32_t)pL[0] | ((uint32_t)pL[1] << 8) | ((uint32_t)pL[2] << 16) | ((uint32_t)pL[3] << 24);
+            uint32_t wR = (uint32_t)pR[0] | ((uint32_t)pR[1] << 8) | ((uint32_t)pR[2] << 16) | ((uint32_t)pR[3] << 24);
+            if ((wL | wR) == 0) continue;
+            int sp0 = spr_plane[0], sp1 = spr_plane[1], sp2 = spr_plane[2], sp3 = spr_plane[3];
+            const uint8_t *hm = hzoom_mask[zoom_x];
+            int ox = x;
+            for (int i = 0; i < 16; i++) {
+                if (!hm[i]) continue;
+                int sx = hflip ? 15 - i : i;
+                const uint8_t *p = sx < 8 ? pL : pR;
+                int s = sx & 7;
+                int c = ((p[0] >> s) & 1) << sp0 | ((p[1] >> s) & 1) << sp1 |
+                        ((p[2] >> s) & 1) << sp2 | ((p[3] >> s) & 1) << sp3;
+                if (c) line[ox & 0x1FF] = (uint16_t)(pbase | c);
+                ox++;
+            }
+#else
             if (attr & 2) pix_row ^= 0xF;
             uint16_t pbase = (uint16_t)((attr >> 8) << 4);
             bool hflip = attr & 1;
@@ -423,6 +465,7 @@ static void render_sprites(int vpos)
                 if (c) line[px] = (uint16_t)(pbase | c) | 0x8000;
                 ox++;
             }
+#endif
         }
     }
 }

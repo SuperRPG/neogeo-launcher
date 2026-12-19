@@ -8,6 +8,9 @@
  *   into build/deps/librashader/). Without it, or with a preset it cannot load, the picture is shown unshaded.
  * - The menu (Select+Start on a gamepad, Esc or F1 on the keyboard) pauses the game and offers shader, video,
  *   audio and game settings; settings are shared with the library frontend (settings.h). */
+#ifdef NGL_GLES3
+#include <GLES3/gl3.h>
+#else
 #define GL_GLEXT_PROTOTYPES 1
 #ifdef __APPLE__
 /* NGL macOS: GL lives in the OpenGL framework; silencing the 10.14 deprecation notices keeps
@@ -17,6 +20,7 @@
 #else
 #include <GL/gl.h>
 #include <GL/glext.h>
+#endif
 #endif
 #ifdef _WIN32
 /* Windows' opengl32.dll exports only OpenGL 1.1; the framebuffer functions come from the driver */
@@ -119,6 +123,11 @@ std::string exe_dir() { return plat_exe_dir(); }
 
 bool libra_open()
 {
+#ifdef NGL_GLES3
+    libra.tried = true;
+    libra.error = "shaders disabled on OpenGL ES";
+    return false;
+#endif
     if (libra.tried) return libra.ok;
     libra.tried = true;
     std::vector<std::string> cands;
@@ -402,7 +411,11 @@ void ensure_tex(GLuint &tex, GLuint &fbo, int &cw, int &ch, int w, int h, bool l
     if (!tex) { glGenTextures(1, &tex); glGenFramebuffers(1, &fbo); cw = ch = 0; }
     glBindTexture(GL_TEXTURE_2D, tex);
     if (cw != w || ch != h) {
+#ifdef NGL_GLES3
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+#else
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+#endif
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         /* one level only: librashader's samplers use mipmap filters, which see an incomplete texture
@@ -450,10 +463,17 @@ void draw_picture(const uint32_t *fb, int w, int h)
         w = 304;
     }
     ensure_tex(tex_src, fbo_src, src_w, src_h, w, h, cfg.smooth && !chain);
+#ifdef NGL_GLES3
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, source_width == w ? 0 : source_width);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, fb);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#else
     glPixelStorei(GL_UNPACK_ROW_LENGTH, source_width == w ? 0 : source_width);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, fb);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
     int x, y, rw, rh;
     target_rect(dw, dh, w, h, x, y, rw, rh);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1187,8 +1207,13 @@ void test_shot()
     SDL_GL_GetDrawableSize(win, &dw, &dh);
     std::vector<uint8_t> px((size_t)dw * dh * 4);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+#ifdef NGL_GLES3
+    glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, dw, dh, 32, SDL_PIXELFORMAT_ABGR8888);
+#else
     glReadPixels(0, 0, dw, dh, GL_BGRA, GL_UNSIGNED_BYTE, px.data());
     SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, dw, dh, 32, SDL_PIXELFORMAT_ARGB8888);
+#endif
     if (!s) return;
     for (int y = 0; y < dh; y++) memcpy((uint8_t *)s->pixels + (size_t)y * s->pitch, &px[(size_t)(dh - 1 - y) * dw * 4], (size_t)dw * 4);
     SDL_SaveBMP(s, path.c_str());
@@ -1230,9 +1255,15 @@ int present_open(const char *game_path, int scale, bool fullscreen)
     play_stats.last_played = (long long)time(nullptr);
     ngl::save_play_stats(game_name, play_stats);
     fullscreen = fullscreen || cfg.fullscreen;   /* --fullscreen or the saved setting */
+#ifdef NGL_GLES3
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     int w = 320 * scale, h = 240 * scale;
     win = SDL_CreateWindow("Neo Geo Launcher", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
@@ -1264,7 +1295,11 @@ int present_open(const char *game_path, int scale, bool fullscreen)
     neoui::load_font(exe_dir());
     ImGui_ImplSDL2_InitForOpenGL(win, glctx);
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;   /* the pointer is ours (hidden in fullscreen) */
+#ifdef NGL_GLES3
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+#else
     ImGui_ImplOpenGL3_Init("#version 330");
+#endif
     apply_shader_settings();
 
     return 0;
@@ -1403,9 +1438,6 @@ int present_frame(const uint32_t *fb, int w, int h)
 {
     play_time_tick();
     draw_picture(fb, w, h);
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
-    ImGui::NewFrame();
     if (const char *t = getenv("NGL_SHADER_CHECK")) {   /* test: compile every bundled preset (or every Nth), then quit */
         plat_unsetenv("NGL_SHADER_CHECK");
         shader_check(atoi(t) > 0 ? atoi(t) : 1);
@@ -1420,9 +1452,20 @@ int present_frame(const uint32_t *fb, int w, int h)
     }
     if (menu_open) menu.poll(pads);
     load_pending_preset();
+#ifdef NGL_GLES3
+    /* Brick: no ImGui work on frames without the menu, a status line or a toast */
+    bool need_imgui = menu_open || !status_line.empty() || (!toast.empty() && SDL_GetTicks() < toast_until);
+    if (need_imgui) {
+#endif
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL2_NewFrame();
+    ImGui::NewFrame();
     if (menu_open) draw_menu(); else { draw_status(); draw_toast(); }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#ifdef NGL_GLES3
+    }
+#endif
     test_shot();
     SDL_GL_SwapWindow(win);
     frame_count++;

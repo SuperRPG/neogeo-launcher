@@ -539,7 +539,11 @@ unsigned long snd_stat_cmd, snd_stat_ymw, snd_stat_nmi_ack;
 
 static uint32_t ym_rate;
 static int ym_div = 144;            /* YM cycles per sample */
+#ifdef NGL_GLES3
+static int ym_acc;                 /* YM clocks since the last sample (whole numbers) */
+#else
 static double ym_acc;                 /* YM clocks since the last sample (whole numbers) */
+#endif
 static std::vector<int32_t> ym_buf;   /* stereo pairs (L,R) of this frame */
 static std::vector<int16_t> out_ring; /* finished 44.1 kHz samples */
 static size_t ring_r, ring_w;
@@ -583,7 +587,11 @@ static int32_t cd_hist[RS_HIST * 2];
 static int64_t cd_pos = RS_POS0;
 
 /* step 1: decimation by 9 of the 503 kHz chip output (coefficients Q18) */
+#ifdef NGL_GLES3
+static constexpr int D1_FACTOR = 1, D1_TAPS = 1, D1_RING = 4;
+#else
 static constexpr int D1_FACTOR = 9, D1_TAPS = 241, D1_RING = 256;
+#endif
 static constexpr double D1_CUTOFF_HZ = 27000.0;
 static int32_t d1_kernel[D1_TAPS];
 static int32_t d1_ring[D1_RING * 2];      /* the last chip samples (L,R) */
@@ -640,6 +648,10 @@ static double rs_sin(double x)            /* Taylor series after reduction to [-
 
 static void d1_init(double in_rate)
 {
+#ifdef NGL_GLES3
+    (void)in_rate;
+    return;
+#endif
     const double pi = 3.14159265358979323846, fc = D1_CUTOFF_HZ / in_rate;
     double h[D1_TAPS], sum = 0;
     for (int j = 0; j < D1_TAPS; j++) {
@@ -661,6 +673,11 @@ static void d1_init(double in_rate)
 /* one chip sample into step 1; every D1_FACTOR-th sample gives a 55.9 kHz sample for step 2 */
 static inline void d1_push(int32_t l, int32_t r)
 {
+#ifdef NGL_GLES3
+    ym_buf.push_back(l);
+    ym_buf.push_back(r);
+    return;
+#endif
     uint32_t i = d1_w++ % D1_RING;
     d1_ring[i * 2] = l; d1_ring[i * 2 + 1] = r;
     if (++d1_phase < D1_FACTOR) return;
@@ -703,6 +720,9 @@ static void rs_init(int32_t (*kernel)[RS_TAPS], double in_rate)
 extern "C" void sound_init(void)
 {
     ym = new ymfm::ym2610(ymif);
+#ifdef NGL_GLES3
+    ym->set_fidelity(ymfm::OPN_FIDELITY_MIN);
+#endif
     ym->reset();
     ym_rate = ym->sample_rate((uint32_t)YM_CLOCK);
     /* cycles per sample as an integer (ymfm at maximum fidelity: 16, 32 samples per raster line of 512 YM
@@ -936,6 +956,43 @@ static int nat_log_n;
 
 static inline void world_to(int t)
 {
+#ifdef NGL_GLES3
+    if (world_c > t) return;
+    /* Fast batched path: advance multiple Z80 ticks at once when no 68k command, YM timer expiry,
+       or YM sample boundary falls inside [world_c, t]. Bit-exact with the 1-tick loop. */
+    while (world_c <= t) {
+        if (line_qi >= ncmdq) {
+            int rem = t - world_c + 1;
+            int max_clk = ym_div - ym_acc - 1;
+            if (ymif.timer[0] >= 0 && ymif.timer[0] - 1 < max_clk) max_clk = ymif.timer[0] - 1;
+            if (ymif.timer[1] >= 0 && ymif.timer[1] - 1 < max_clk) max_clk = ymif.timer[1] - 1;
+            int batch = max_clk >> 1;
+            if (batch >= 2) {
+                if (batch > rem) batch = rem;
+                const uint64_t in = (nmi_pending && nmi_enabled ? Z80_NMI : 0) | (ymif.irq ? Z80_INT : 0);
+                const uint64_t rising_nmi = in & ~z80.pins & Z80_NMI;
+                z80.int_bits = ((z80.int_bits | rising_nmi) & Z80_NMI) | (in & Z80_INT);
+                z80.pins = (z80.pins & ~(Z80_NMI | Z80_INT)) | in;
+                int clk = batch << 1;
+                ym_clocks += (uint64_t)clk;
+                ym_acc += clk;
+                if (ymif.timer[0] >= 0) ymif.timer[0] -= clk;
+                if (ymif.timer[1] >= 0) ymif.timer[1] -= clk;
+                world_c += batch;
+                world_in[world_c - 1] = in;
+                continue;
+            }
+        }
+        const uint64_t in = z80_inputs(world_c);
+        world_in[world_c] = in;
+        /* the interrupt latch of the core's tick epilogue (rising NMI edge, INT level) */
+        const uint64_t rising_nmi = in & ~z80.pins & Z80_NMI;
+        z80.int_bits = ((z80.int_bits | rising_nmi) & Z80_NMI) | (in & Z80_INT);
+        z80.pins = (z80.pins & ~(Z80_NMI | Z80_INT)) | in;
+        ym_clock2();
+        world_c++;
+    }
+#else
     for (; world_c <= t; world_c++) {
         const uint64_t in = z80_inputs(world_c);
         world_in[world_c] = in;
@@ -945,6 +1002,7 @@ static inline void world_to(int t)
         z80.pins = (z80.pins & ~(Z80_NMI | Z80_INT)) | in;
         ym_clock2();
     }
+#endif
 }
 
 static inline uint64_t z80n_end_tick(uint64_t out)

@@ -1,0 +1,174 @@
+diff -ruN SDL3-3.4.16/src/video/offscreen/SDL_offscreenframebuffer.c SDL3-brick/src/video/offscreen/SDL_offscreenframebuffer.c
+--- SDL3-3.4.16/src/video/offscreen/SDL_offscreenframebuffer.c	2026-01-01 13:48:19.000000000 -0400
++++ SDL3-brick/src/video/offscreen/SDL_offscreenframebuffer.c	2026-12-11 17:07:54.526497229 -0400
+@@ -28,6 +28,76 @@
+ 
+ #define OFFSCREEN_SURFACE "SDL.internal.window.surface"
+ 
++#ifdef SDL_PLATFORM_LINUX
++// Trimui Brick (NextUI, no X11/Wayland/KMS): the window's picture shown on the Linux framebuffer when
++// SDL_OFFSCREEN_FBDEV names its device (e.g. /dev/fb0); scaled to fit, its aspect kept, centred.
++#include <fcntl.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <linux/fb.h>
++static int fb_fd = -1;
++static Uint8 *fb_mem;
++static size_t fb_size;
++static struct fb_var_screeninfo fb_var;
++static struct fb_fix_screeninfo fb_fix;
++static SDL_Surface *fb_surface;
++static bool FB_Open(void)
++{
++    const char *dev = SDL_getenv("SDL_OFFSCREEN_FBDEV");
++    if (fb_surface) return true;
++    if (!dev || !*dev || fb_fd == -2) return false;
++    fb_fd = open(dev, O_RDWR | O_CLOEXEC);
++    if (fb_fd < 0 || ioctl(fb_fd, FBIOGET_VSCREENINFO, &fb_var) < 0 || ioctl(fb_fd, FBIOGET_FSCREENINFO, &fb_fix) < 0 || fb_var.bits_per_pixel != 32) {
++        if (fb_fd >= 0) close(fb_fd);
++        fb_fd = -2;
++        return false;
++    }
++    fb_size = (size_t)fb_fix.line_length * fb_var.yres_virtual;
++    fb_mem = (Uint8 *)mmap(NULL, fb_size, PROT_READ | PROT_WRITE, MAP_SHARED, fb_fd, 0);
++    if (fb_mem == MAP_FAILED) { close(fb_fd); fb_fd = -2; fb_mem = NULL; return false; }
++    fb_surface = SDL_CreateSurfaceFrom(fb_var.xres, fb_var.yres, SDL_PIXELFORMAT_XRGB8888,
++                                       fb_mem + (size_t)fb_fix.line_length * fb_var.yoffset, fb_fix.line_length);
++    if (fb_surface) SDL_FillSurfaceRect(fb_surface, NULL, 0);
++    return fb_surface != NULL;
++}
++static void FB_Show(SDL_Surface *from)
++{
++    SDL_Rect to;
++    if (!FB_Open()) return;
++    // (fit, aspect kept)
++    if ((Sint64)from->w * fb_surface->h > (Sint64)fb_surface->w * from->h) {
++        to.w = fb_surface->w; to.h = (int)((Sint64)from->h * fb_surface->w / from->w);
++    } else {
++        to.h = fb_surface->h; to.w = (int)((Sint64)from->w * fb_surface->h / from->h);
++    }
++    to.x = (fb_surface->w - to.w) / 2; to.y = (fb_surface->h - to.h) / 2;
++    if (to.w == from->w && to.h == from->h) SDL_BlitSurface(from, NULL, fb_surface, &to);
++    else SDL_BlitSurfaceScaled(from, NULL, fb_surface, &to, SDL_SCALEMODE_NEAREST);
++}
++bool SDL_OFFSCREEN_FbdevWanted(void)
++{
++    const char *dev = SDL_getenv("SDL_OFFSCREEN_FBDEV");
++    return dev && *dev;
++}
++bool SDL_OFFSCREEN_GetFramebufferSize(int *w, int *h)
++{
++    // (its size only: the framebuffer is mapped when the window's software framebuffer is first shown)
++    static int fw, fh;
++    if (!fw) {
++        const char *dev = SDL_getenv("SDL_OFFSCREEN_FBDEV");
++        struct fb_var_screeninfo var;
++        int fd;
++        if (!dev || !*dev || (fd = open(dev, O_RDONLY | O_CLOEXEC)) < 0) return false;
++        if (ioctl(fd, FBIOGET_VSCREENINFO, &var) == 0) { fw = (int)var.xres; fh = (int)var.yres; }
++        close(fd);
++        if (!fw) return false;
++    }
++    *w = fw; *h = fh;
++    return true;
++}
++#endif
++
+ 
+ bool SDL_OFFSCREEN_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch)
+ {
+@@ -62,6 +132,9 @@
+     }
+ 
+     // Send the data to the display
++#ifdef SDL_PLATFORM_LINUX
++    FB_Show(surface);
++#endif
+     if (SDL_GetHintBoolean(SDL_HINT_VIDEO_OFFSCREEN_SAVE_FRAMES, false)) {
+         char file[128];
+         (void)SDL_snprintf(file, sizeof(file), "SDL_window%" SDL_PRIu32 "-%8.8d.bmp",
+diff -ruN SDL3-3.4.16/src/video/offscreen/SDL_offscreenopengles.c SDL3-brick/src/video/offscreen/SDL_offscreenopengles.c
+--- SDL3-3.4.16/src/video/offscreen/SDL_offscreenopengles.c	2026-01-01 13:48:19.000000000 -0400
++++ SDL3-brick/src/video/offscreen/SDL_offscreenopengles.c	2026-12-11 17:07:54.526497229 -0400
+@@ -30,6 +30,16 @@
+ 
+ bool OFFSCREEN_GLES_LoadLibrary(SDL_VideoDevice *_this, const char *path)
+ {
++#ifdef SDL_PLATFORM_LINUX
++    // Trimui Brick: with SDL_OFFSCREEN_FBDEV set, the window is the screen through the GPU driver's own window
++    // system (PowerVR's NULL WSEGL: the default display, a window surface with no native window), not a pbuffer
++    if (SDL_OFFSCREEN_FbdevWanted()) {
++        if (!SDL_EGL_LoadLibrary(_this, path, (NativeDisplayType)EGL_DEFAULT_DISPLAY, 0)) {
++            return false;
++        }
++        return SDL_EGL_ChooseConfig(_this);
++    }
++#endif
+     if (!SDL_EGL_LoadLibraryOnly(_this, path)) {
+         return false;
+     }
+diff -ruN SDL3-3.4.16/src/video/offscreen/SDL_offscreenvideo.c SDL3-brick/src/video/offscreen/SDL_offscreenvideo.c
+--- SDL3-3.4.16/src/video/offscreen/SDL_offscreenvideo.c	2026-01-01 13:48:19.000000000 -0400
++++ SDL3-brick/src/video/offscreen/SDL_offscreenvideo.c	2026-12-11 12:25:50.084774529 -0400
+@@ -129,6 +129,12 @@
+     mode.format = SDL_PIXELFORMAT_XRGB8888;
+     mode.w = 1024;
+     mode.h = 768;
++#ifdef SDL_PLATFORM_LINUX
++    {
++        extern bool SDL_OFFSCREEN_GetFramebufferSize(int *w, int *h);
++        SDL_OFFSCREEN_GetFramebufferSize(&mode.w, &mode.h);
++    }
++#endif
+     if (SDL_AddBasicVideoDisplay(&mode) == 0) {
+         return false;
+     }
+diff -ruN SDL3-3.4.16/src/video/offscreen/SDL_offscreenwindow.c SDL3-brick/src/video/offscreen/SDL_offscreenwindow.c
+--- SDL3-3.4.16/src/video/offscreen/SDL_offscreenwindow.c	2026-01-01 13:48:19.000000000 -0400
++++ SDL3-brick/src/video/offscreen/SDL_offscreenwindow.c	2026-12-11 17:07:54.526497229 -0400
+@@ -55,6 +55,17 @@
+             return SDL_SetError("Cannot create an OPENGL window invalid egl_data");
+         }
+ 
++#ifdef SDL_PLATFORM_LINUX
++        if (SDL_OFFSCREEN_FbdevWanted()) {
++            // (the screen's surface: no native window on PowerVR's NULL window system; the window is the screen's size)
++            int w, h;
++            if (SDL_OFFSCREEN_GetFramebufferSize(&w, &h)) {
++                window->w = window->windowed.w = w;
++                window->h = window->windowed.h = h;
++            }
++            offscreen_window->egl_surface = SDL_EGL_CreateSurface(_this, window, (NativeWindowType)0);
++        } else
++#endif
+         offscreen_window->egl_surface = SDL_EGL_CreateOffscreenSurface(_this, window->w, window->h);
+ 
+         if (offscreen_window->egl_surface == EGL_NO_SURFACE) {
+@@ -85,6 +96,13 @@
+ 
+ void OFFSCREEN_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
+ {
++#ifdef SDL_PLATFORM_LINUX
++    int w, h;
++    if ((window->flags & SDL_WINDOW_OPENGL) && SDL_OFFSCREEN_FbdevWanted() && SDL_OFFSCREEN_GetFramebufferSize(&w, &h)) {
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h); // (the screen's surface keeps the screen's size)
++        return;
++    }
++#endif
+     SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, window->pending.w, window->pending.h);
+ }
+ #endif // SDL_VIDEO_DRIVER_OFFSCREEN
+diff -ruN SDL3-3.4.16/src/video/offscreen/SDL_offscreenwindow.h SDL3-brick/src/video/offscreen/SDL_offscreenwindow.h
+--- SDL3-3.4.16/src/video/offscreen/SDL_offscreenwindow.h	2026-01-01 13:48:19.000000000 -0400
++++ SDL3-brick/src/video/offscreen/SDL_offscreenwindow.h	2026-12-11 17:07:54.526497229 -0400
+@@ -37,4 +37,9 @@
+ extern void OFFSCREEN_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window);
+ extern void OFFSCREEN_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window);
+ 
++#ifdef SDL_PLATFORM_LINUX
++extern bool SDL_OFFSCREEN_FbdevWanted(void);
++extern bool SDL_OFFSCREEN_GetFramebufferSize(int *w, int *h);
++#endif
++
+ #endif // SDL_offscreenwindow_h

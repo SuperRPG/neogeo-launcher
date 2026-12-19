@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Zig as the Trimui Brick cross compiler (aarch64, glibc 2.33, Cortex-A53). ZIG names the zig binary.
+exec "${ZIG:-zig}" ar "$@"

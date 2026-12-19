@@ -1,0 +1,10 @@
+{
+  "name": "NEOGEOR",
+  "version": "0.20.1",
+  "type": "EMU",
+  "description": "Neo Geo static recompilation launcher (vornoff/neogeo-launcher v0.20.1) for the Trimui Brick.",
+  "platforms": [
+    "tg5040"
+  ],
+  "launch": "launch.sh"
+}

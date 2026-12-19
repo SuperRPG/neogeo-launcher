@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Trimui Brick (tg5040-class): aarch64, glibc 2.33, Cortex-A53 (no LSE), via zig cc / libc++ (static).
+# The sysroot with static SDL3 (patched) and zlib is BRICK_SYSROOT, or <this folder>/sysroot.
+get_filename_component(BRICK_HERE "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
+if(DEFINED ENV{BRICK_SYSROOT})
+    set(BRICK_SYSROOT "$ENV{BRICK_SYSROOT}")
+else()
+    set(BRICK_SYSROOT "${BRICK_HERE}/sysroot")
+endif()
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_C_COMPILER ${BRICK_HERE}/toolchain/cc)
+set(CMAKE_CXX_COMPILER ${BRICK_HERE}/toolchain/c++)
+set(CMAKE_AR ${BRICK_HERE}/toolchain/ar)
+set(CMAKE_RANLIB ${BRICK_HERE}/toolchain/ranlib)
+set(CMAKE_FIND_ROOT_PATH ${BRICK_SYSROOT})
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+# (zig ships no clang-scan-deps)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)

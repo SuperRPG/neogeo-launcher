@@ -16,3 +16,18 @@ __pycache__/
 *.zip
 *.neo
 *.lo
+
+# Trimui Brick build output and libraries
+platforms/trimui-brick/build/
+platforms/trimui-brick/prefix/
+# never commit built programs, SDL, the font copy, ROMs, BIOS or game.so libraries made from a ROM
+platforms/trimui-brick/NEOGEOR.pak/bin/*
+!platforms/trimui-brick/NEOGEOR.pak/bin/.gitkeep
+platforms/trimui-brick/NEOGEOR.pak/lib/*
+!platforms/trimui-brick/NEOGEOR.pak/lib/.gitkeep
+platforms/trimui-brick/NEOGEOR.pak/roms/*
+!platforms/trimui-brick/NEOGEOR.pak/roms/.gitkeep
+platforms/trimui-brick/NEOGEOR.pak/recomp/*
+!platforms/trimui-brick/NEOGEOR.pak/recomp/.gitkeep
+*.7z
+*.so

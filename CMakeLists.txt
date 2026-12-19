@@ -14,6 +14,7 @@ endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED sdl2)
 option(NGL_REFERENCE_CPUS "Developer build with CPU interpreters for differential testing" OFF)
+option(NGL_GLES3 "Use OpenGL ES 3.0 instead of desktop OpenGL 3.3" OFF)
 set(NGL_Z80_GAME_SOURCE "" CACHE FILEPATH "Local tests only: static Z80 table of one cartridge (tools/recomp_z80.py)")
 
 # --- Musashi: m68kops.c/h are generated from m68k_in.c -------------------
@@ -108,6 +109,9 @@ add_library(imgui STATIC ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/img
   ${IMGUI}/backends/imgui_impl_opengl3.cpp)
 target_include_directories(imgui PUBLIC ${IMGUI} ${IMGUI}/backends ${SDL2_INCLUDE_DIRS})
 target_compile_options(imgui PRIVATE -w)
+if(NGL_GLES3)
+  target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_ES3)
+endif()
 
 # --- Port ------------------------------------------------------------------
 add_executable(neogeo-launcher
@@ -115,6 +119,9 @@ add_executable(neogeo-launcher
   src/recomp_rt.c src/savestate.c src/gui.cpp src/datfile.cpp src/settings.cpp src/neoui.cpp src/controls_ui.cpp src/present.cpp src/fullscreen.cpp
   src/platform.c third_party/neogeorecomp/src/cpu.c)
 target_compile_definitions(neogeo-launcher PRIVATE NGL_VERSION="${NGL_VERSION}")
+if(NGL_GLES3)
+  target_compile_definitions(neogeo-launcher PRIVATE NGL_GLES3)
+endif()
 # Every Z80 encoding as native code, generated from the reference core (chips z80.h).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(NGL_Z80_GENERIC ${CMAKE_BINARY_DIR}/z80_generic.inc)
